@@ -2,8 +2,10 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <sys/stat.h>
 
 #include "aes.h"
+#include "aes.c"
 #include "md5.c"
 
 #ifdef MAX_PATH
@@ -32,7 +34,7 @@ const uint8_t header_key[AES_KEY_SIZE]			=	{0x4E, 0x29, 0x8B, 0x40, 0xF5, 0x31, 
 const uint8_t runtime_title_key[AES_KEY_SIZE]	=	{0xA8, 0x69, 0x3C, 0x4D, 0xF0, 0xAE, 0xED, 0xBC, 0x9A, 0xBF, 0xD8, 0x21, 0x36, 0x92, 0x91, 0x2D}; // Header used to decrypt runtime libaries, eg. Sce.PlayStation.Core.dll.
 const uint8_t header_key_psmdev[AES_KEY_SIZE]	=	{0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF}; // Key used to decrypt the encrypted PSSE Header in PSM dev,
 
-const char* runtime_content_id			=	"IP9100-NPXS10074_00-0000000000000000";
+const char* runtime_content_id			=			"IP9100-NPXS10074_00-0000000000000000";
 
 static char title_content_id[0x30];
 static uint8_t title_iv[AES_IV_SIZE];
@@ -224,31 +226,23 @@ decrypted_file decrypt_file(char* psse_file){
 	memset(&file_psse_header, 0x00, sizeof(psse_header));
 	fread(&file_psse_header, sizeof(psse_header), 0x1, psse_file_fd);
 
-	#ifdef DEBUG
-		printf("[*] Decrypting: %s\n", psse_file);
-	#endif	
+	printf("[*] Decrypting: %s\n", psse_file);
 		
 	// Check magic number
 	if(!((strncmp(file_psse_header.magic, "PSSE", 0x4) == 0) || (strncmp(file_psse_header.magic, "PSME", 0x4) == 0))){
-		#ifdef DEBUG
-				printf("[*] %s Is not a valid PSSE file.\n", psse_file);
-		#endif	
+		fprintf(stderr, "[*] %s Is not a valid PSSE file.\n", psse_file);
 		return plaintext_file;
 	}
 
 	// Chceck version
 	if(file_psse_header.version != 0x01){
-		#ifdef DEBUG
-				printf("[*] %s has unknown PSSE version %i.\n", psse_file, file_psse_header.version);
-		#endif	
+		fprintf(stderr, "[*] %s has unknown PSSE version %i.\n", psse_file, file_psse_header.version);
 		return plaintext_file;
 	}
 	
 	// Check psse type
 	if(file_psse_header.psse_type != 0x01){
-		#ifdef DEBUG
-				printf("[*] %s has unknown PSSE type %i.\n", psse_file, file_psse_header.version);
-		#endif	
+		fprintf(stderr, "[*] %s has unknown PSSE type %i.\n", psse_file, file_psse_header.version);
 		return plaintext_file;
 	}
 	
@@ -259,7 +253,7 @@ decrypted_file decrypt_file(char* psse_file){
 		if(strcmp(file_psse_header.content_id, title_content_id) == 0){ // Retail PSM
 			aes_key_setup(header_key, aes_header_ctx, 0x80);
 		}
-		else if(strcmp(file_psse_header.content_id, runtime_content_id)){ // Runtime Libary
+		else if(strcmp(file_psse_header.content_id, runtime_content_id) == 0){ // Runtime Libary
 			memcpy(title_key_copy, title_key, sizeof(title_key));
 			memcpy(title_key, runtime_title_key, sizeof(title_key));
 			aes_key_setup(header_key, aes_header_ctx, 0x80);
@@ -293,11 +287,9 @@ decrypted_file decrypt_file(char* psse_file){
 	md5Finalize(&md5_ctx);
 	
 	if(memcmp(file_psse_header.md5_hash, md5_ctx.digest, 0x10) != 0){
-		#ifdef DEBUG
-			printf("[*] MD5 Hash did not match expected.\n");
-			print_buffer("Got MD5", md5_ctx.digest, 0x10);
-			print_buffer("Expected MD5", file_psse_header.md5_hash, 0x10);
-		#endif
+		fprintf(stderr, "[*] MD5 Hash did not match expected.\n");
+		print_buffer("[*] Got MD5", md5_ctx.digest, 0x10);
+		print_buffer("[*] Expected MD5", file_psse_header.md5_hash, 0x10);
 		return plaintext_file;
 	}
 	
@@ -344,19 +336,15 @@ int decrypt_all_files(char* application_folder, char* psse_list, size_t psse_lis
 			decrypted_file dec_file = decrypt_file(rel_path);
 			
 			if(dec_file.data == NULL){
-				#ifdef DEBUG
-					printf("[*] Decryption failed.\n");
-				#endif
+				fprintf(stderr,"[*] Decryption failed.\n");
 				return -3;
 			}
 			
 			// Write decrypted file to disk.
 			FILE* dec_file_fd = fopen(rel_path, "wb");
 			if(dec_file_fd == NULL){
-				#ifdef DEBUG
-					printf("[*] Failed to open %s for writing.\n", rel_path);
-				#endif
-				return -4;
+				fprintf(stderr, "[*] Failed to open %s for writing.\n", rel_path);
+			return -4;
 			}
 			fwrite(dec_file.data, dec_file.file_size, 0x1, dec_file_fd);
 			fclose(dec_file_fd);
@@ -372,57 +360,116 @@ int decrypt_all_files(char* application_folder, char* psse_list, size_t psse_lis
 	}
 }
 
+
+void hex2bin(char* bytes, size_t len, const char* hexstr)
+{
+	size_t hexstrLen = strlen(hexstr);
+	size_t bytesLen = hexstrLen / 2;
+
+	if (bytesLen <= len) {
+		int count = 0;
+		const char* pos = hexstr;
+
+		for (count = 0; count < bytesLen; count++) {
+			sscanf(pos, "%2hhx", &bytes[count]);
+			pos += 2;
+		}
+	}
+
+}
+
 int main(int argc, char** argv)
 {
 	memset(title_content_id, 0x00, sizeof(title_content_id));
 	memset(title_iv, 0x00, sizeof(title_iv));
 	memset(title_key, 0x00, sizeof(title_key));
 
-	if(argc <= 1){
+	if(argc < 2){
 		printf("PSSE Decryptor.\n");
-		printf("Created by Li / SilicaAndPina ..\n");
-		printf("Usage: %s <PSM_FOLDER>\n",argv[0]);
+		printf("Created by OpenPSS ..\n");
+		printf("Usage: %s <INPUT> [CONTENT_ID] [TITLE_KEY] [TITLE_IV]\n", argv[0]);
 		return 0;
 	}
+	
+	char* input = argv[1];
+	fix_paths(input);
 
-	char* psm_folder = argv[1];
-	
-	char application_folder[PATH_MAX];
-	char psse_list[PATH_MAX];
-	char rif_file[PATH_MAX];
-	
-	snprintf(application_folder, (PATH_MAX-1), "%s\\RO\\Application", psm_folder);	
-	snprintf(psse_list, (PATH_MAX-1), "%s\\psse.list", application_folder);
-	snprintf(rif_file, (PATH_MAX-1), "%s\\RO\\License\\FAKE.rif", psm_folder);
-	
-	fix_paths(application_folder);
-	fix_paths(psse_list);
-	fix_paths(rif_file);
-	
-	if(read_rif(rif_file) < 0){
-		printf("[*] Unable to read RIF: %s\n", rif_file);
-		return -1;
+	if(argc >= 3) {
+		strncpy(title_content_id, argv[2], sizeof(title_content_id)-1);
 	}
-	#ifdef DEBUG
+	
+	if(argc >= 4) {
+		hex2bin(title_key, sizeof(title_key), argv[3]);
+	}
+
+	if(argc >= 5) {
+		hex2bin(title_iv, sizeof(title_iv), argv[4]);
+	}	
+	
+	struct stat buf;   
+	if(stat(input, &buf) != 0) {
+		fprintf(stderr, "[*] Failed to stat: %s\n", input);
+		return -3;
+	}
+	
+	
+	if(S_ISDIR(buf.st_mode)) {
+		char application_folder[PATH_MAX];
+		char psse_list[PATH_MAX];
+		char rif_file[PATH_MAX];
+		snprintf(application_folder, (PATH_MAX-1), "%s\\RO\\Application", input);	
+		snprintf(psse_list, (PATH_MAX-1), "%s\\psse.list", application_folder);
+		snprintf(rif_file, (PATH_MAX-1), "%s\\RO\\License\\FAKE.rif", input);
+		
+		fix_paths(application_folder);
+		fix_paths(psse_list);
+		fix_paths(rif_file);
+		
+		
+		printf("[*] Application Folder: %s\n", application_folder);
+		printf("[*] PSSE list: %s\n", psse_list);
+		printf("[*] license rif: %s\n", rif_file);
+
+		
+		if(read_rif(rif_file) < 0){
+			fprintf(stderr, "[*] Unable to read RIF: %s\n", rif_file);
+			return -1;
+		}
 		print_buffer("[*] Title Key", title_key, sizeof(title_key));
-	#endif
-	
-	
-	
-	decrypted_file plaintext_psse_list = decrypt_file(psse_list);
-	if(plaintext_psse_list.data == NULL){
-		printf("[*] Decryption failed.\n");
-		return -2;
-	}
-	
-	// Write decrypted psse.list.
-	FILE* psse_list_fd = fopen(psse_list, "wb");
-	fwrite(plaintext_psse_list.data, plaintext_psse_list.file_size, 0x1, psse_list_fd);
-	fclose(psse_list_fd);
+		print_buffer("[*] Title IV", title_iv, sizeof(title_iv));
+		
+		decrypted_file plaintext_psse_list = decrypt_file(psse_list);
+		if(plaintext_psse_list.data == NULL){
+			fprintf(stderr, "[*] Decryption failed.\n");
+			return -2;
+		}
+		
+		// Write decrypted psse.list.
+		FILE* psse_list_fd = fopen(psse_list, "wb");
+		fwrite(plaintext_psse_list.data, plaintext_psse_list.file_size, 0x1, psse_list_fd);
+		fclose(psse_list_fd);
 
-	int res = decrypt_all_files(application_folder, plaintext_psse_list.data, plaintext_psse_list.file_size);
-	if (res < 0){
-		return res;
+		int res = decrypt_all_files(application_folder, plaintext_psse_list.data, plaintext_psse_list.file_size);
+		if (res < 0){
+			return res;
+		}
+		free(plaintext_psse_list.data);	
+		
 	}
-	free(plaintext_psse_list.data);	
+	else {
+		decrypted_file plaintext_data = decrypt_file(input);
+		if(plaintext_data.data == NULL) {
+			fprintf(stderr, "[*] Decryption failed.\n");
+			return -2;
+		}
+		
+
+		// Write decrypted file.list.
+		FILE* fd = fopen(input, "wb");
+		fwrite(plaintext_data.data, plaintext_data.file_size, 0x1, fd);
+		fclose(fd);
+		
+		
+		free(plaintext_data.data);	
+	}
 }

@@ -121,6 +121,5 @@ int aes_ctr_test();
 int aes_ccm_test();
 
 
-#include "aes.c"
 
 #endif   // AES_H
